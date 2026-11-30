@@ -77,7 +77,9 @@ def test_default_addopts_deselect_live() -> None:
     assert "-m 'not live'" in ini["addopts"]
     assert "not e2e" not in ini["addopts"]
     markers = list(ini["markers"])
-    assert markers == ["live: live network tests against the public ESPN API (run with -m live)"]
+    assert markers == [
+        "live: live network tests against the public ESPN API (run with -m live --no-cov)"
+    ]
 
 
 def test_hook_skips_live_items_only(monkeypatch: pytest.MonkeyPatch) -> None:
