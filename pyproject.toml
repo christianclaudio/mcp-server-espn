@@ -114,7 +114,7 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["src", "."]
 markers = [
-    "live: live network tests against the public ESPN API (run with -m live)",
+    "live: live network tests against the public ESPN API (run with -m live --no-cov)",
 ]
 # Category only. A module regex is matched against the warning's stacklevel
 # caller, so it would miss our own FastMCP calls and would fail on a

@@ -379,6 +379,9 @@ Connect your AI coding agent directly to live documentation servers:
 # Run unit test suite (100% statement coverage enforced)
 pytest
 
+# Live checks against the public ESPN API (no credentials; coverage off)
+uv run pytest -m live --no-cov
+
 # Static type safety & formatting
 mypy --strict src/
 ruff check --fix .
