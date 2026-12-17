@@ -28,7 +28,7 @@ classifiers = [
 ]
 dependencies = [
     "mcp>=2.3.0",
-    "fastmcp>=4.2.7",
+    "fastmcp>=4.2.10",
     # certifi floor from FastMCP's October 2026 certificate authority incident notice,
     # raised to the 2026.10.23 fleet floor. httpx verifies upstream TLS against this bundle.
     # https://github.com/PrefectHQ/fastmcp/blob/main/SECURITY.md#certificate-authority-incident-october-2026
@@ -44,10 +44,10 @@ dev = [
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
     "pytest-cov>=7.1.0",
-    "mypy>=2.3.1",
-    "ruff>=0.16.5",
+    "mypy>=2.5.0",
+    "ruff>=0.17.7",
     "twine>=7.0.0",
-    "opentelemetry-sdk>=1.44.0,<1.47",
+    "opentelemetry-sdk>=1.46.2,<1.47",
 ]
 
 [project.scripts]
