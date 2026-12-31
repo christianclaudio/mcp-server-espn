@@ -644,11 +644,10 @@ _URL_QUERY_OR_USERINFO = re.compile(
     # it so access_token="value" is removed with the query, not left behind.
     r"(?:\?[^\s#<>]*)?"
 )
-# ESPN's private API host and any other *.espn.pvt name, with or without a URL.
-_ESPN_PVT_URL = re.compile(
-    r"(?i)\bhttps?://(?:[a-z0-9-]+\.)*espn\.pvt(?::\d{1,5})?(?:/[^\s?#<>\"']*)?"
-)
-_ESPN_PVT_HOST = re.compile(r"(?i)\b(?:[a-z0-9-]+\.)*espn\.pvt\b")
+# Hostname characters, scanned once per run so a long dotted body stays linear.
+_HOST_RUN = re.compile(r"[a-z0-9.-]+", re.IGNORECASE)
+_ESPN_PVT = "espn.pvt"
+_HOST_LABEL = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-.")
 _BET_TYPE_ID = re.compile(r"[0-9]+")
 
 
@@ -820,14 +819,49 @@ def _scrub_upstream_text(text: str, response: httpx.Response, *, walk: bool) -> 
     Recorded values match without regard to case, so ``%2F`` and ``%2f`` are the
     same echo, and a JSON ``\\u`` escape is scrubbed after it is decoded. Longer
     values are tried first. The scan stays linear on the raw fallback. After
-    queries are stripped, ESPN internal ``*.espn.pvt`` hosts and URLs are masked.
+    queries are stripped, ESPN internal ``*.espn.pvt`` hosts are masked.
     """
     text = _scrub_recorded_in_body(text, response, walk=walk)
     text = _ESPN_COOKIE_ASSIGN.sub(rf"\1{MASK}", text)
     text = _COOKIE_HEADER.sub(rf"\1{MASK}", text)
     text = _URL_QUERY_OR_USERINFO.sub(r"\1\2", text)
-    text = _ESPN_PVT_URL.sub(MASK, text)
-    return _ESPN_PVT_HOST.sub(MASK, text)
+    return _mask_espn_pvt_hosts(text)
+
+
+def _mask_espn_pvt_hosts(text: str) -> str:
+    """Mask ESPN internal ``*.espn.pvt`` hosts in ``text`` with a linear scan.
+
+    Each maximal hostname-character run is visited once. Inside a run, ``espn.pvt``
+    is found with string search, including a leading-dot form such as ``.espn.pvt``.
+    """
+    return _HOST_RUN.sub(lambda match: _mask_espn_pvt_run(match.group(0)), text)
+
+
+def _mask_espn_pvt_run(run: str) -> str:
+    """Mask every ``espn.pvt`` host inside one hostname-character run."""
+    lower = run.lower()
+    parts: list[str] = []
+    cursor = 0
+    search_from = 0
+    needle_len = len(_ESPN_PVT)
+    while True:
+        found = lower.find(_ESPN_PVT, search_from)
+        if found < 0:
+            parts.append(run[cursor:])
+            return "".join(parts)
+        end = found + needle_len
+        at_label_end = end == len(run) or run[end] == "."
+        at_label_start = found == 0 or run[found - 1] in ".-"
+        if not at_label_end or not at_label_start:
+            search_from = found + 1
+            continue
+        start = found
+        while start > cursor and run[start - 1].lower() in _HOST_LABEL:
+            start -= 1
+        parts.append(run[cursor:start])
+        parts.append(MASK)
+        cursor = end
+        search_from = end
 
 
 def _upstream_secret_values(response: httpx.Response) -> list[str]:

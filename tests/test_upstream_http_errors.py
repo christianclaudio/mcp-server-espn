@@ -15,6 +15,7 @@ from espn_mcp.client import (
     _UPSTREAM_ELLIPSIS,
     _UPSTREAM_MESSAGE_MAX_CHARS,
     ESPNClient,
+    _mask_espn_pvt_hosts,
     _recorded_secret_pattern,
     _scrub_recorded_in_body,
     _sub_recorded_secrets,
@@ -264,6 +265,34 @@ async def test_404_redacts_espn_internal_host(upstream: str) -> None:
     assert message.startswith(f"HTTP 404: ESPN resource at '{_PATH}' not found.")
     assert "Upstream:" in message
     assert "missing" in message
+
+
+@pytest.mark.asyncio
+async def test_404_long_dotted_body_redacts_internal_host_quickly() -> None:
+    """A long dotted body that does not end in espn.pvt must stay cheap to scrub."""
+    upstream = "missing sports.core.api.espn.pvt and .espn.pvt " + ("a." * 8000) + "com"
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"message": upstream})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url=_BASE) as http:
+        client = ESPNClient(max_retries=0, http_client=http)
+        with pytest.raises(ESPNNotFoundError) as exc_info:
+            await client.request("GET", _PATH)
+
+    message = str(exc_info.value)
+    assert "espn.pvt" not in message
+    assert message.startswith(f"HTTP 404: ESPN resource at '{_PATH}' not found.")
+    assert "Upstream:" in message
+    assert "missing" in message
+
+
+def test_mask_espn_pvt_hosts_skips_embedded_label() -> None:
+    assert "espn.pvt" not in _mask_espn_pvt_hosts("see .espn.pvt and sports.core.api.espn.pvt")
+    assert _mask_espn_pvt_hosts("notespn.pvt stays") == "notespn.pvt stays"
+    assert (
+        _mask_espn_pvt_hosts("espn.pvt.example stays-suffix") == "[REDACTED].example stays-suffix"
+    )
 
 
 # Obvious fake. The slash is percent-encoded as %2F or %2f.
