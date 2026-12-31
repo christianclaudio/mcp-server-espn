@@ -239,6 +239,33 @@ async def test_upstream_error_redacts_echoed_cookies_and_query(
     assert "?" not in message
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "upstream",
+    [
+        "missing http://sports.core.api.espn.pvt/v2/sports/football/leagues/nfl/bet-types/1",
+        "missing sports.core.api.espn.pvt",
+        "missing HTTPS://odds.espn.pvt/internal",
+    ],
+)
+async def test_404_redacts_espn_internal_host(upstream: str) -> None:
+    """A 404 detail must not repeat ESPN's internal *.espn.pvt host."""
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"message": upstream})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url=_BASE) as http:
+        client = ESPNClient(max_retries=0, http_client=http)
+        with pytest.raises(ESPNNotFoundError) as exc_info:
+            await client.request("GET", _PATH)
+
+    message = str(exc_info.value)
+    assert "espn.pvt" not in message
+    assert message.startswith(f"HTTP 404: ESPN resource at '{_PATH}' not found.")
+    assert "Upstream:" in message
+    assert "missing" in message
+
+
 # Obvious fake. The slash is percent-encoded as %2F or %2f.
 _FAKE_SLASH = "abc/def123"
 

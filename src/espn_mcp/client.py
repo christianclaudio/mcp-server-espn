@@ -644,6 +644,12 @@ _URL_QUERY_OR_USERINFO = re.compile(
     # it so access_token="value" is removed with the query, not left behind.
     r"(?:\?[^\s#<>]*)?"
 )
+# ESPN's private API host and any other *.espn.pvt name, with or without a URL.
+_ESPN_PVT_URL = re.compile(
+    r"(?i)\bhttps?://(?:[a-z0-9-]+\.)*espn\.pvt(?::\d{1,5})?(?:/[^\s?#<>\"']*)?"
+)
+_ESPN_PVT_HOST = re.compile(r"(?i)\b(?:[a-z0-9-]+\.)*espn\.pvt\b")
+_BET_TYPE_ID = re.compile(r"[0-9]+")
 
 
 def _upstream_error_message(base: str, response: httpx.Response) -> str:
@@ -653,8 +659,9 @@ def _upstream_error_message(base: str, response: httpx.Response) -> str:
     characters, cut with ``_UPSTREAM_ELLIPSIS`` past that. JSON uses a string
     ``message``, or ``error`` (or ``error.message`` when ``error`` is an object).
     Otherwise the response text is used. An empty or undecodable body leaves
-    ``base`` unchanged. Cookie values, authorization values, and URL queries are
-    not included. The full text is scrubbed and redacted before it is cut.
+    ``base`` unchanged. Cookie values, authorization values, URL queries, and
+    ESPN internal ``*.espn.pvt`` hosts are not included. The full text is
+    scrubbed and redacted before it is cut.
     """
     text, walk = _extract_upstream_text(response)
     if text is None:
@@ -812,12 +819,15 @@ def _scrub_upstream_text(text: str, response: httpx.Response, *, walk: bool) -> 
 
     Recorded values match without regard to case, so ``%2F`` and ``%2f`` are the
     same echo, and a JSON ``\\u`` escape is scrubbed after it is decoded. Longer
-    values are tried first. The scan stays linear on the raw fallback.
+    values are tried first. The scan stays linear on the raw fallback. After
+    queries are stripped, ESPN internal ``*.espn.pvt`` hosts and URLs are masked.
     """
     text = _scrub_recorded_in_body(text, response, walk=walk)
     text = _ESPN_COOKIE_ASSIGN.sub(rf"\1{MASK}", text)
     text = _COOKIE_HEADER.sub(rf"\1{MASK}", text)
-    return _URL_QUERY_OR_USERINFO.sub(r"\1\2", text)
+    text = _URL_QUERY_OR_USERINFO.sub(r"\1\2", text)
+    text = _ESPN_PVT_URL.sub(MASK, text)
+    return _ESPN_PVT_HOST.sub(MASK, text)
 
 
 def _upstream_secret_values(response: httpx.Response) -> list[str]:
@@ -4833,7 +4843,9 @@ class ESPNClient:
         return result
 
     async def get_bet_type(self, sport: str, league: str, bet_type_id: str) -> dict[str, Any]:
-        """Fetch one bet type (spread, total, moneyline)."""
+        """Fetch one bet type by numeric ESPN bet type id."""
+        if _BET_TYPE_ID.fullmatch(bet_type_id) is None:
+            raise ESPNValidationError("bet_type_id must be numeric.")
         s, lg = normalize_sport_league(sport, league)
         s_san = self.sanitize_path_param(s)
         lg_san = self.sanitize_path_param(lg)

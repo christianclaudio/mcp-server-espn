@@ -80,3 +80,13 @@ HistoryType = Annotated[
 ]
 
 BetKind = Annotated[str, Field(description="featured or trending.")]
+
+BetTypeId = Annotated[
+    str,
+    Field(
+        description=(
+            "Numeric ESPN bet type id, digits only, e.g. 1. "
+            "The id field on a returned bet type record."
+        )
+    ),
+]

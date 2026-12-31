@@ -18,6 +18,7 @@ from espn_mcp.middleware import GamesDomainGuardMiddleware
 from espn_mcp.tools.params import (
     AwardSeason,
     BetKind,
+    BetTypeId,
     DraftSeason,
     League,
     MarketSeason,
@@ -656,12 +657,17 @@ async def get_bets(kind: BetKind = "trending", limit: PageLimit = 25) -> Any:
 
 @games_server.tool(
     name="get_bet_type",
-    description=f"{_UNOFFICIAL} One bet type, such as spread, total, or moneyline.",
+    description=(
+        f"{_UNOFFICIAL} One bet type by numeric ESPN bet type id (digits only), "
+        "for example 1. A name such as spread, total, or moneyline is not an id. "
+        "Use the numeric id field on a bet type record this server returns. "
+        "Event odds lines and featured or trending bets results do not include that id."
+    ),
     annotations=ANNOTATION_READ_ONLY,
 )
 @espn_tool
-async def get_bet_type(sport: Sport, league: League, bet_type_id: str) -> Any:
-    """Fetch one bet type."""
+async def get_bet_type(sport: Sport, league: League, bet_type_id: BetTypeId) -> Any:
+    """Fetch one bet type by numeric ESPN bet type id."""
     return await client_module.get_client().get_bet_type(
         sport=sport, league=league, bet_type_id=bet_type_id
     )
