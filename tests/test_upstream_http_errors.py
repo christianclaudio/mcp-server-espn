@@ -6,6 +6,7 @@ The values below are obvious fakes. They are not credentials.
 from __future__ import annotations
 
 import sys
+import time
 from typing import Any
 
 import httpx
@@ -293,6 +294,52 @@ def test_mask_espn_pvt_hosts_skips_embedded_label() -> None:
     assert (
         _mask_espn_pvt_hosts("espn.pvt.example stays-suffix") == "[REDACTED].example stays-suffix"
     )
+
+
+def test_mask_espn_pvt_hosts_unicode_prefix_is_masked_and_linear() -> None:
+    """U+0130 and U+212A must not crash the scrubber or hide a following host."""
+    dotted = "a" + ("İ" * 8) + ".espn.pvt"
+    kelvin = "x\u212a.espn.pvt"
+    glued = "x\u212aesports.core.api.espn.pvt"
+    out_dotted = _mask_espn_pvt_hosts(dotted)
+    out_kelvin = _mask_espn_pvt_hosts(kelvin)
+    out_glued = _mask_espn_pvt_hosts(glued)
+    assert "espn.pvt" not in out_dotted
+    assert "espn.pvt" not in out_kelvin
+    assert "espn.pvt" not in out_glued
+    assert "İ" in out_dotted
+    assert "\u212a" in out_kelvin
+    long_text = ("İ" * 4000) + ".espn.pvt " + ("\u212a" * 4000) + " espn.pvt"
+    started = time.perf_counter()
+    long_out = _mask_espn_pvt_hosts(long_text)
+    assert time.perf_counter() - started < 1.0
+    assert "espn.pvt" not in long_out
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("escape", [r"\n", r"\t", r"\r"])
+async def test_404_masks_host_after_json_escape(escape: str) -> None:
+    """A raw JSON escape must not glue its letter onto a bare internal host."""
+    upstream = f"missing{escape}espn.pvt"
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            404,
+            content=upstream.encode(),
+            headers={"Content-Type": "text/plain"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url=_BASE) as http:
+        client = ESPNClient(max_retries=0, http_client=http)
+        with pytest.raises(ESPNNotFoundError) as exc_info:
+            await client.request("GET", _PATH)
+
+    message = str(exc_info.value)
+    assert "espn.pvt" not in message
+    assert escape in message
+    assert message.startswith(f"HTTP 404: ESPN resource at '{_PATH}' not found.")
+    assert "Upstream:" in message
+    assert "missing" in message
 
 
 # Obvious fake. The slash is percent-encoded as %2F or %2f.

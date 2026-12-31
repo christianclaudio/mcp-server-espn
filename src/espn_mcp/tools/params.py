@@ -85,8 +85,7 @@ BetTypeId = Annotated[
     str,
     Field(
         description=(
-            "Numeric ESPN bet type id, digits only, e.g. 1. "
-            "The id field on a returned bet type record."
+            'Numeric ESPN bet type id. Pass the digits as a string, for example "1" (spread).'
         )
     ),
 ]

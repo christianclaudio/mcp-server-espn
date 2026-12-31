@@ -658,10 +658,9 @@ async def get_bets(kind: BetKind = "trending", limit: PageLimit = 25) -> Any:
 @games_server.tool(
     name="get_bet_type",
     description=(
-        f"{_UNOFFICIAL} One bet type by numeric ESPN bet type id (digits only), "
-        "for example 1. A name such as spread, total, or moneyline is not an id. "
-        "Use the numeric id field on a bet type record this server returns. "
-        "Event odds lines and featured or trending bets results do not include that id."
+        f"{_UNOFFICIAL} One bet type by numeric ESPN bet type id (digits only). "
+        'Pass the digits as a string, for example "1" (spread). '
+        "Event odds and featured or trending bets do not include bet type ids."
     ),
     annotations=ANNOTATION_READ_ONLY,
 )

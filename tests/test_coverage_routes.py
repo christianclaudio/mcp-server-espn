@@ -275,8 +275,12 @@ async def test_bet_type_docs_require_numeric_id() -> None:
     param = tool.parameters["properties"]["bet_type_id"]["description"]
     assert "numeric" in description.lower()
     assert "numeric" in param.lower()
-    assert "digits" in description.lower() or "digits" in param.lower()
-    assert "spread" not in description.lower() or "not an id" in description.lower()
+    assert "digits" in description.lower()
+    assert 'for example "1" (spread)' in description
+    assert 'for example "1" (spread)' in param
+    assert "do not include bet type ids" in description.lower()
+    assert "returned bet type record" not in description.lower()
+    assert "returned bet type record" not in param.lower()
 
 
 @pytest.mark.asyncio

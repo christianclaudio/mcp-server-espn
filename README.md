@@ -145,7 +145,7 @@ All tools implement explicit MCP 2.0 annotations (`readOnlyHint=True`, `idempote
 | **Games** | `games_list_golf_tournaments` | `league` | Golf tournaments for one league (pga, lpga, and others). Golf only. |
 | **Games** | `games_get_golf_tournament` | `league`, `tournament_id` | One golf tournament. Golf only. |
 | **Games** | `games_get_bets` | `kind`, `limit` | Featured or trending bets, trimmed to `limit`. Can return no items outside betting windows. Betting content; US availability varies. |
-| **Games** | `games_get_bet_type` | `sport`, `league`, `bet_type_id` | One bet type (spread, total, moneyline). |
+| **Games** | `games_get_bet_type` | `sport`, `league`, `bet_type_id` | One bet type by numeric ESPN bet type id. |
 | **Games** | `games_get_awards` | `sport`, `league`, `season`, `page`, `limit` | Season awards as id and reference rows. |
 | **Games** | `games_get_award` | `sport`, `league`, `season`, `award_id` | One season award and its winners. |
 | **Teams** | `teams_search` | `query`, `type`, `limit` | Global search for athletes and teams by name/keyword (`type="player"` or `"team"`). |

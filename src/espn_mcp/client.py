@@ -644,10 +644,13 @@ _URL_QUERY_OR_USERINFO = re.compile(
     # it so access_token="value" is removed with the query, not left behind.
     r"(?:\?[^\s#<>]*)?"
 )
-# Hostname characters, scanned once per run so a long dotted body stays linear.
-_HOST_RUN = re.compile(r"[a-z0-9.-]+", re.IGNORECASE)
+# ASCII hostname characters only. IGNORECASE without ASCII also matches U+0130
+# and U+212A, and lowercasing those can change string length.
+_HOST_RUN = re.compile(r"[a-z0-9.-]+", re.IGNORECASE | re.ASCII)
 _ESPN_PVT = "espn.pvt"
 _HOST_LABEL = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-.")
+# A raw JSON escape leaves n, t, or r glued to the next host run.
+_JSON_ESCAPE_LETTERS = frozenset("ntr")
 _BET_TYPE_ID = re.compile(r"[0-9]+")
 
 
@@ -828,18 +831,38 @@ def _scrub_upstream_text(text: str, response: httpx.Response, *, walk: bool) -> 
     return _mask_espn_pvt_hosts(text)
 
 
+def _ascii_lower(text: str) -> str:
+    """Lowercase ASCII letters only, so the result stays the same length as ``text``."""
+    return "".join(chr(ord(ch) + 32) if "A" <= ch <= "Z" else ch for ch in text)
+
+
 def _mask_espn_pvt_hosts(text: str) -> str:
     """Mask ESPN internal ``*.espn.pvt`` hosts in ``text`` with a linear scan.
 
-    Each maximal hostname-character run is visited once. Inside a run, ``espn.pvt``
-    is found with string search, including a leading-dot form such as ``.espn.pvt``.
+    Each maximal ASCII hostname-character run is visited once. Inside a run,
+    ``espn.pvt`` is found with string search, including a leading-dot form such
+    as ``.espn.pvt``. A host glued to a JSON escape letter (``\\nespn.pvt``) is
+    masked while the escape stays in place.
     """
-    return _HOST_RUN.sub(lambda match: _mask_espn_pvt_run(match.group(0)), text)
+
+    def repl(match: re.Match[str]) -> str:
+        run = match.group(0)
+        start = match.start()
+        if (
+            start > 0
+            and match.string[start - 1] == "\\"
+            and run[0] in _JSON_ESCAPE_LETTERS
+            and len(run) > 1
+        ):
+            return run[0] + _mask_espn_pvt_run(run[1:])
+        return _mask_espn_pvt_run(run)
+
+    return _HOST_RUN.sub(repl, text)
 
 
 def _mask_espn_pvt_run(run: str) -> str:
-    """Mask every ``espn.pvt`` host inside one hostname-character run."""
-    lower = run.lower()
+    """Mask every ``espn.pvt`` host inside one ASCII hostname-character run."""
+    lower = _ascii_lower(run)
     parts: list[str] = []
     cursor = 0
     search_from = 0
@@ -856,7 +879,7 @@ def _mask_espn_pvt_run(run: str) -> str:
             search_from = found + 1
             continue
         start = found
-        while start > cursor and run[start - 1].lower() in _HOST_LABEL:
+        while start > cursor and _ascii_lower(run[start - 1]) in _HOST_LABEL:
             start -= 1
         parts.append(run[cursor:start])
         parts.append(MASK)
