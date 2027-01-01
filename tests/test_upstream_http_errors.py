@@ -6,6 +6,7 @@ The values below are obvious fakes. They are not credentials.
 from __future__ import annotations
 
 import sys
+import time
 from typing import Any
 
 import httpx
@@ -15,6 +16,7 @@ from espn_mcp.client import (
     _UPSTREAM_ELLIPSIS,
     _UPSTREAM_MESSAGE_MAX_CHARS,
     ESPNClient,
+    _mask_espn_pvt_hosts,
     _recorded_secret_pattern,
     _scrub_recorded_in_body,
     _sub_recorded_secrets,
@@ -237,6 +239,107 @@ async def test_upstream_error_redacts_echoed_cookies_and_query(
     assert "https://site.api.espn.com:443/apis/site/v2/scoreboard" in message
     assert "https://site.api.espn.com/private" in message
     assert "?" not in message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "upstream",
+    [
+        "missing http://sports.core.api.espn.pvt/v2/sports/football/leagues/nfl/bet-types/1",
+        "missing sports.core.api.espn.pvt",
+        "missing HTTPS://odds.espn.pvt/internal",
+    ],
+)
+async def test_404_redacts_espn_internal_host(upstream: str) -> None:
+    """A 404 detail must not repeat ESPN's internal *.espn.pvt host."""
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"message": upstream})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url=_BASE) as http:
+        client = ESPNClient(max_retries=0, http_client=http)
+        with pytest.raises(ESPNNotFoundError) as exc_info:
+            await client.request("GET", _PATH)
+
+    message = str(exc_info.value)
+    assert "espn.pvt" not in message
+    assert message.startswith(f"HTTP 404: ESPN resource at '{_PATH}' not found.")
+    assert "Upstream:" in message
+    assert "missing" in message
+
+
+@pytest.mark.asyncio
+async def test_404_long_dotted_body_redacts_internal_host_quickly() -> None:
+    """A long dotted body that does not end in espn.pvt must stay cheap to scrub."""
+    upstream = "missing sports.core.api.espn.pvt and .espn.pvt " + ("a." * 8000) + "com"
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"message": upstream})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url=_BASE) as http:
+        client = ESPNClient(max_retries=0, http_client=http)
+        with pytest.raises(ESPNNotFoundError) as exc_info:
+            await client.request("GET", _PATH)
+
+    message = str(exc_info.value)
+    assert "espn.pvt" not in message
+    assert message.startswith(f"HTTP 404: ESPN resource at '{_PATH}' not found.")
+    assert "Upstream:" in message
+    assert "missing" in message
+
+
+def test_mask_espn_pvt_hosts_skips_embedded_label() -> None:
+    assert "espn.pvt" not in _mask_espn_pvt_hosts("see .espn.pvt and sports.core.api.espn.pvt")
+    assert _mask_espn_pvt_hosts("notespn.pvt stays") == "notespn.pvt stays"
+    assert (
+        _mask_espn_pvt_hosts("espn.pvt.example stays-suffix") == "[REDACTED].example stays-suffix"
+    )
+
+
+def test_mask_espn_pvt_hosts_unicode_prefix_is_masked_and_linear() -> None:
+    """U+0130 and U+212A must not crash the scrubber or hide a following host."""
+    dotted = "a" + ("İ" * 8) + ".espn.pvt"
+    kelvin = "x\u212a.espn.pvt"
+    glued = "x\u212aesports.core.api.espn.pvt"
+    out_dotted = _mask_espn_pvt_hosts(dotted)
+    out_kelvin = _mask_espn_pvt_hosts(kelvin)
+    out_glued = _mask_espn_pvt_hosts(glued)
+    assert "espn.pvt" not in out_dotted
+    assert "espn.pvt" not in out_kelvin
+    assert "espn.pvt" not in out_glued
+    assert "İ" in out_dotted
+    assert "\u212a" in out_kelvin
+    long_text = ("İ" * 4000) + ".espn.pvt " + ("\u212a" * 4000) + " espn.pvt"
+    started = time.perf_counter()
+    long_out = _mask_espn_pvt_hosts(long_text)
+    assert time.perf_counter() - started < 1.0
+    assert "espn.pvt" not in long_out
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("escape", [r"\n", r"\t", r"\r"])
+async def test_404_masks_host_after_json_escape(escape: str) -> None:
+    """A raw JSON escape must not glue its letter onto a bare internal host."""
+    upstream = f"missing{escape}espn.pvt"
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            404,
+            content=upstream.encode(),
+            headers={"Content-Type": "text/plain"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url=_BASE) as http:
+        client = ESPNClient(max_retries=0, http_client=http)
+        with pytest.raises(ESPNNotFoundError) as exc_info:
+            await client.request("GET", _PATH)
+
+    message = str(exc_info.value)
+    assert "espn.pvt" not in message
+    assert escape in message
+    assert message.startswith(f"HTTP 404: ESPN resource at '{_PATH}' not found.")
+    assert "Upstream:" in message
+    assert "missing" in message
 
 
 # Obvious fake. The slash is percent-encoded as %2F or %2f.

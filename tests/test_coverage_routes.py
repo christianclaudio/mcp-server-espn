@@ -244,6 +244,46 @@ async def test_bet_type(bind) -> None:
 
 
 @pytest.mark.asyncio
+async def test_bet_type_rejects_name_without_http(bind) -> None:
+    router = await bind([("/bet-types/1", 200, _body("bet_type.json"))])
+    with pytest.raises(ToolError, match="bet_type_id must be numeric"):
+        await games.get_bet_type(sport="football", league="nfl", bet_type_id="spread")
+    assert router.seen == []
+
+
+@pytest.mark.asyncio
+async def test_bet_type_rejects_empty_without_http(bind) -> None:
+    router = await bind([("/bet-types/1", 200, _body("bet_type.json"))])
+    with pytest.raises(ToolError, match="bet_type_id must be numeric"):
+        await games.get_bet_type(sport="football", league="nfl", bet_type_id="")
+    assert router.seen == []
+
+
+@pytest.mark.asyncio
+async def test_bet_type_numeric_id_uses_core_path(bind) -> None:
+    router = await bind([("/bet-types/1", 200, _body("bet_type.json"))])
+    result = await games.get_bet_type(sport="football", league="nfl", bet_type_id="1")
+    assert result["status"] == "success"
+    assert router.seen[0].url.path == "/v2/sports/football/leagues/nfl/bet-types/1"
+
+
+@pytest.mark.asyncio
+async def test_bet_type_docs_require_numeric_id() -> None:
+    tools = {tool.name: tool for tool in await create_server(profile="full").list_tools()}
+    tool = tools["games_get_bet_type"]
+    description = tool.description or ""
+    param = tool.parameters["properties"]["bet_type_id"]["description"]
+    assert "numeric" in description.lower()
+    assert "numeric" in param.lower()
+    assert "digits" in description.lower()
+    assert 'for example "1" (spread)' in description
+    assert 'for example "1" (spread)' in param
+    assert "do not include bet type ids" in description.lower()
+    assert "returned bet type record" not in description.lower()
+    assert "returned bet type record" not in param.lower()
+
+
+@pytest.mark.asyncio
 async def test_awards_refs_and_default_season(bind) -> None:
     router = await bind(
         [

@@ -644,6 +644,14 @@ _URL_QUERY_OR_USERINFO = re.compile(
     # it so access_token="value" is removed with the query, not left behind.
     r"(?:\?[^\s#<>]*)?"
 )
+# ASCII hostname characters only. IGNORECASE without ASCII also matches U+0130
+# and U+212A, and lowercasing those can change string length.
+_HOST_RUN = re.compile(r"[a-z0-9.-]+", re.IGNORECASE | re.ASCII)
+_ESPN_PVT = "espn.pvt"
+_HOST_LABEL = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-.")
+# A raw JSON escape leaves n, t, or r glued to the next host run.
+_JSON_ESCAPE_LETTERS = frozenset("ntr")
+_BET_TYPE_ID = re.compile(r"[0-9]+")
 
 
 def _upstream_error_message(base: str, response: httpx.Response) -> str:
@@ -653,8 +661,9 @@ def _upstream_error_message(base: str, response: httpx.Response) -> str:
     characters, cut with ``_UPSTREAM_ELLIPSIS`` past that. JSON uses a string
     ``message``, or ``error`` (or ``error.message`` when ``error`` is an object).
     Otherwise the response text is used. An empty or undecodable body leaves
-    ``base`` unchanged. Cookie values, authorization values, and URL queries are
-    not included. The full text is scrubbed and redacted before it is cut.
+    ``base`` unchanged. Cookie values, authorization values, URL queries, and
+    ESPN internal ``*.espn.pvt`` hosts are not included. The full text is
+    scrubbed and redacted before it is cut.
     """
     text, walk = _extract_upstream_text(response)
     if text is None:
@@ -812,12 +821,70 @@ def _scrub_upstream_text(text: str, response: httpx.Response, *, walk: bool) -> 
 
     Recorded values match without regard to case, so ``%2F`` and ``%2f`` are the
     same echo, and a JSON ``\\u`` escape is scrubbed after it is decoded. Longer
-    values are tried first. The scan stays linear on the raw fallback.
+    values are tried first. The scan stays linear on the raw fallback. After
+    queries are stripped, ESPN internal ``*.espn.pvt`` hosts are masked.
     """
     text = _scrub_recorded_in_body(text, response, walk=walk)
     text = _ESPN_COOKIE_ASSIGN.sub(rf"\1{MASK}", text)
     text = _COOKIE_HEADER.sub(rf"\1{MASK}", text)
-    return _URL_QUERY_OR_USERINFO.sub(r"\1\2", text)
+    text = _URL_QUERY_OR_USERINFO.sub(r"\1\2", text)
+    return _mask_espn_pvt_hosts(text)
+
+
+def _ascii_lower(text: str) -> str:
+    """Lowercase ASCII letters only, so the result stays the same length as ``text``."""
+    return "".join(chr(ord(ch) + 32) if "A" <= ch <= "Z" else ch for ch in text)
+
+
+def _mask_espn_pvt_hosts(text: str) -> str:
+    """Mask ESPN internal ``*.espn.pvt`` hosts in ``text`` with a linear scan.
+
+    Each maximal ASCII hostname-character run is visited once. Inside a run,
+    ``espn.pvt`` is found with string search, including a leading-dot form such
+    as ``.espn.pvt``. A host glued to a JSON escape letter (``\\nespn.pvt``) is
+    masked while the escape stays in place.
+    """
+
+    def repl(match: re.Match[str]) -> str:
+        run = match.group(0)
+        start = match.start()
+        if (
+            start > 0
+            and match.string[start - 1] == "\\"
+            and run[0] in _JSON_ESCAPE_LETTERS
+            and len(run) > 1
+        ):
+            return run[0] + _mask_espn_pvt_run(run[1:])
+        return _mask_espn_pvt_run(run)
+
+    return _HOST_RUN.sub(repl, text)
+
+
+def _mask_espn_pvt_run(run: str) -> str:
+    """Mask every ``espn.pvt`` host inside one ASCII hostname-character run."""
+    lower = _ascii_lower(run)
+    parts: list[str] = []
+    cursor = 0
+    search_from = 0
+    needle_len = len(_ESPN_PVT)
+    while True:
+        found = lower.find(_ESPN_PVT, search_from)
+        if found < 0:
+            parts.append(run[cursor:])
+            return "".join(parts)
+        end = found + needle_len
+        at_label_end = end == len(run) or run[end] == "."
+        at_label_start = found == 0 or run[found - 1] in ".-"
+        if not at_label_end or not at_label_start:
+            search_from = found + 1
+            continue
+        start = found
+        while start > cursor and _ascii_lower(run[start - 1]) in _HOST_LABEL:
+            start -= 1
+        parts.append(run[cursor:start])
+        parts.append(MASK)
+        cursor = end
+        search_from = end
 
 
 def _upstream_secret_values(response: httpx.Response) -> list[str]:
@@ -4833,7 +4900,9 @@ class ESPNClient:
         return result
 
     async def get_bet_type(self, sport: str, league: str, bet_type_id: str) -> dict[str, Any]:
-        """Fetch one bet type (spread, total, moneyline)."""
+        """Fetch one bet type by numeric ESPN bet type id."""
+        if _BET_TYPE_ID.fullmatch(bet_type_id) is None:
+            raise ESPNValidationError("bet_type_id must be numeric.")
         s, lg = normalize_sport_league(sport, league)
         s_san = self.sanitize_path_param(s)
         lg_san = self.sanitize_path_param(lg)
